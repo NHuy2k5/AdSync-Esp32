@@ -3,6 +3,62 @@
 #include "storage.h"
 #include "util.h"
 #include <ArduinoJson.h>
+#ifdef QEMU_MODE
+#include "qemu_net.h"
+
+ApiStatus fetchMqttConfig(MqttConfig& out) {
+  int code = 0; String body;
+  if (!qemuHttpRequest("GET", String(BACKEND_URL) + "/api/v1/device/mqtt-config", true, "", "", code, body, 8000)) {
+    return ApiStatus::Error;
+  }
+  if (code == 401) return ApiStatus::Unauthorized;
+  if (code == 409) return ApiStatus::NotReady;
+  if (code != 200) return ApiStatus::Error;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return ApiStatus::Error;
+  out.deviceId = doc["deviceId"] | "";
+  out.username = doc["username"] | "";
+  out.password = doc["password"] | "";
+  if (!isUuid(out.deviceId) || out.username.isEmpty() || out.password.isEmpty()) return ApiStatus::Error;
+  return ApiStatus::Ok;
+}
+
+ApiStatus fetchAssignment(int& version, bool& assigned) {
+  int code = 0; String body;
+  if (!qemuHttpRequest("GET", String(BACKEND_URL) + "/api/v1/device/assignment", true, "", "", code, body, 6000)) {
+    return ApiStatus::Error;
+  }
+  if (code == 401) return ApiStatus::Unauthorized;
+  if (code != 200) return ApiStatus::Error;
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["assigned"].is<bool>() || !doc["assignmentVersion"].is<int>()) return ApiStatus::Error;
+  version = doc["assignmentVersion"].as<int>();
+  assigned = doc["assigned"].as<bool>();
+  return version >= 0 ? ApiStatus::Ok : ApiStatus::Error;
+}
+
+PostResult postPlaybackEvents(const String& deviceId, const String& body) {
+  PostResult r;
+  String resp;
+  if (!qemuHttpRequest("POST", String(BACKEND_URL) + "/api/v1/devices/" + deviceId + "/playback-events",
+                       true, "application/json", body, r.status, resp, 12000)) {
+    return r;
+  }
+  if (r.status == 200) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, resp)) {
+      r.inserted = doc["inserted"] | -1;
+      r.duplicates = doc["duplicates"] | -1;
+    } else { r.inserted = r.duplicates = -1; }
+  }
+  return r;
+}
+
+HttpDl httpDownload(const String& url, const String& path) {
+  return qemuHttpDownload(url, path, 60000);
+}
+
+#else
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
@@ -97,3 +153,4 @@ HttpDl httpDownload(const String& url, const String& path) {
   if (written > (int)MAX_MEDIA_BYTES) { storage().remove(path); return HttpDl::TooLarge; }
   return HttpDl::Ok;
 }
+#endif

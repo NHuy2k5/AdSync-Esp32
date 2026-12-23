@@ -18,6 +18,11 @@ start
 :Bật màn hình và đọc thẻ nhớ;
 
 :Kết nối vào mạng Wi-Fi;
+note right
+  Nếu chạy giả lập QEMU (có `secrets.h`):
+  máy tính làm "cầu nối mạng" thay cho Wi-Fi
+  qua `tools/qemu_viewer.py`.
+end note
 while (Đã vào được Wi-Fi chưa?) is (Chưa)
   :Màn hình hiện "Đang kết nối Wi-Fi";
   :Chờ 2 giây rồi thử lại;

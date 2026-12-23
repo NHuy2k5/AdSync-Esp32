@@ -29,7 +29,7 @@ if (Đã biết & đã gán thiết bị?) then (Có)
   :Khôi phục lịch offline (`scheduleRestore`);
 endif
 
-if (Chế độ `QEMU_MODE`?) then (Có)
+if (Chế độ `QEMU_MODE` và không có `secrets.h`?) then (Offline demo)
   if (Có `/media/demo.mjpeg`?) then (Có)
     :Đưa video demo vào hàng đợi `PLAY` thủ công;
   else (Không)
@@ -38,18 +38,28 @@ if (Chế độ `QEMU_MODE`?) then (Có)
   :Chạy `playerTask` phát video MJPEG
   (xuất khung `0xAA 0x55 0x46 0x52` qua UART0);
   stop
-else (Không - Phần cứng thật)
+else (Phần cứng thật HOẶC QEMU online có `secrets.h`)
+  note right
+    Nếu là `QEMU_MODE` có `secrets.h`:
+    - Wi-Fi / NTP / HTTP / MQTT đi qua
+      QEMU Network Bridge (`0xAA 0x55 0x4E 0x54`
+      trong `tools/qemu_viewer.py`).
+  end note
   fork
     partition "netTask (Core 0)" {
-      :Kết nối Wi-Fi (`WIFI_SSID`, `WIFI_PASS`);
-      while (Đã kết nối Wi-Fi?) is (Chưa)
-        :Hiển thị "WiFi connecting";
-        :Đợi 2s;
-      endwhile (Rồi)
+      if (Chế độ `QEMU_MODE`?) then (Có)
+        :Chờ giờ UTC từ host bridge (`TIME_REQ`);
+      else (Phần cứng thật)
+        :Kết nối Wi-Fi (`WIFI_SSID`, `WIFI_PASS`);
+        while (Đã kết nối Wi-Fi?) is (Chưa)
+          :Hiển thị "WiFi connecting";
+          :Đợi 2s;
+        endwhile (Rồi)
 
-      :Khởi chạy SNTP (`pool.ntp.org`, `time.google.com`);
+        :Khởi chạy SNTP (`pool.ntp.org`, `time.google.com`);
+      endif
       while (Giờ UTC hợp lệ?) is (Chưa)
-        :Hiển thị "Waiting NTP";
+        :Hiển thị "Waiting NTP" / "Waiting bridge clock";
         :Đợi 1s;
       endwhile (Rồi)
 

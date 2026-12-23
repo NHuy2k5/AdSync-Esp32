@@ -2,7 +2,9 @@
 #include <Arduino.h>
 #if __has_include("secrets.h")
 #include "secrets.h"
+#define HAS_SECRETS_H 1
 #elif defined(QEMU_MODE)
+#define HAS_SECRETS_H 0
 #define WIFI_SSID    "qemu-offline"
 #define WIFI_PASS    ""
 #define BACKEND_URL  "http://127.0.0.1:8083"
@@ -11,6 +13,7 @@
 #define DEVICE_TOKEN "qemu-dummy-token-00000000000000000000000000"
 #else
 #include "secrets.h"
+#define HAS_SECRETS_H 1
 #endif
 
 #define SOFTWARE_VERSION "esp32s3-st7735/0.2.0"

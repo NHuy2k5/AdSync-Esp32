@@ -52,6 +52,7 @@ bool displayDrawJpegFrame(const uint8_t* data, size_t len, bool clearBg) {
 }
 
 #else  // QEMU_MODE: xuất frame đóng khung qua UART0 cho tools/qemu_viewer.py
+#include "qemu_net.h"
 
 // Giao thức frame:
 //   [0..3]  Magic: 0xAA 0x55 0x46 0x52 ("FR")
@@ -82,6 +83,7 @@ static void writeU32LE(uint32_t v) {
 }
 
 static void sendPacket(uint8_t format, const uint8_t* payload, uint32_t len) {
+  qemuTxLock();
   Serial.write(kFrameMagic, sizeof(kFrameMagic));
   writeU16LE(DISPLAY_WIDTH);
   writeU16LE(DISPLAY_HEIGHT);
@@ -97,6 +99,7 @@ static void sendPacket(uint8_t format, const uint8_t* payload, uint32_t len) {
       sent += n;
     }
   }
+  qemuTxUnlock();
 }
 
 void displayInit() {

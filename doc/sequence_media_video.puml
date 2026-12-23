@@ -9,7 +9,12 @@ participant "ESP32\n(playerTask)" as Player
 participant "Display\n(ST7735 / QEMU)" as Display
 
 == 1. Kết nối Wi-Fi, NTP & MQTT ==
-ESP -> ESP: Kết nối Wi-Fi & đồng bộ giờ SNTP
+note over ESP
+  Phần cứng thật: dùng Wi-Fi, SNTP, HTTPClient và esp-mqtt.
+  QEMU online (có secrets.h): đi qua QEMU Network Bridge
+  (`0xAA 0x55 0x4E 0x54`) trong tools/qemu_viewer.py.
+end note
+ESP -> ESP: Kết nối Wi-Fi & đồng bộ giờ SNTP (hoặc TIME_REQ qua bridge)
 ESP -> Backend: GET /api/v1/device/mqtt-config\n(Bearer DEVICE_TOKEN)
 Backend --> ESP: 200 { deviceId, username, password }
 ESP -> Backend: GET /api/v1/device/assignment

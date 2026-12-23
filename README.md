@@ -23,6 +23,7 @@ Thiết bị phát quảng cáo tương thích giao thức Backend AdSync và h�
 | `src/outbox.cpp` | Mỗi sự kiện một tệp trong `/events`, lô ≤ 100, backoff 3→60 s | `playback-events.js` |
 | `src/player.cpp` | Phát ảnh JPEG & video MJPEG streaming, tua theo `startAt`, lệnh `PLAY` thủ công | `schedule-playback.js` |
 | `src/display.cpp` | Trừu tượng màn hình: ST7735 (`TFT_eSPI`) hoặc khung UART0 cho QEMU | — |
+| `src/qemu_net.cpp` | Cầu nối mạng UART0 (`QEMU_MODE`) giúp QEMU kết nối Backend/MQTT thật | — |
 | `src/storage.cpp` | Trừu tượng lưu trữ (`LittleFS` / `SD` SPI / `SD_MMC`), tự dọn tệp cũ khi gần đầy | — |
 | `tools/convert_to_mjpeg.py` | Chuyển video MP4 (H.264) sang MJPEG baseline 160×128 bằng `ffmpeg` | — |
 | `tools/make_sdcard.py` | Tạo ảnh đĩa thẻ SD ảo FAT32 (`sdcard.img`, mặc định 2 GB) cho QEMU | — |
@@ -79,11 +80,45 @@ Script sẽ in kích thước tệp và mã **SHA-256** để dùng khi tạo me
 > Board mặc định **N16R8** (`qio_opi`, flash `16MB`). Với **N8R2 / N16R2**, đổi `board_build.arduino.memory_type = qio_qspi` và chỉnh `board_upload.flash_size`.
 > Định dạng thẻ SD thật sang **FAT32** trước khi cắm (có thể tạo sẵn thư mục `/media`, `/tmp`, `/events` hoặc để firmware tự tạo).
 
-### 4.3. Cấu hình & nạp firmware
-```bash
-cp include/secrets.example.h include/secrets.h
-# Điền WIFI_SSID, WIFI_PASS, BACKEND_URL, MQTT_HOST, MQTT_PORT (1883), DEVICE_TOKEN
-```
+### 4.3. Cấu hình `include/secrets.h` & nạp firmware
+
+1. **Tạo tệp `include/secrets.h` từ `include/secrets.example.h`** (không commit `secrets.h` lên Git):
+   - **Windows (PowerShell):**
+     ```powershell
+     Copy-Item include/secrets.example.h include/secrets.h
+     ```
+   - **Linux / macOS / WSL:**
+     ```bash
+     cp include/secrets.example.h include/secrets.h
+     ```
+
+2. **Mở `include/secrets.h` và sửa các giá trị sau:**
+
+   | Biến cấu hình | Ý nghĩa | Ví dụ |
+   |---|---|---|
+   | `WIFI_SSID` | Tên mạng Wi-Fi mà ESP32 sẽ kết nối | `"MyWiFi"` |
+   | `WIFI_PASS` | Mật khẩu Wi-Fi | `"12345678"` |
+   | `BACKEND_URL` | Địa chỉ máy chủ Backend (không có `/` ở cuối, không dùng `localhost`) | `"http://192.168.1.10:8083"` |
+   | `MQTT_HOST` | IP hoặc tên miền của MQTT Broker (chỉ host, không kèm `http://` hay `ws://`) | `"192.168.1.10"` |
+   | `MQTT_PORT` | Cổng **TCP** của MQTT Broker (**không** dùng cổng WebSocket `9002`) | `1883` |
+   | `DEVICE_TOKEN` | Token thiết bị do ADMIN cấp một lần (43 ký tự Base64URL) | `"AbC123..."` |
+
+   Ví dụ nội dung hoàn chỉnh:
+   ```cpp
+   #pragma once
+   #define WIFI_SSID      "MyWiFi"
+   #define WIFI_PASS      "12345678"
+   #define BACKEND_URL    "http://192.168.1.10:8083"
+   #define MQTT_HOST      "192.168.1.10"
+   #define MQTT_PORT      1883
+   #define DEVICE_TOKEN   "dan-token-43-ky-tu-vao-day"
+   ```
+
+   > Khi chạy giả lập **`esp32s3_qemu` / `esp32s3_qemu_sd`**:
+   > - **Không có `secrets.h`**: chạy chế độ demo offline (tự phát `/media/demo.mjpeg`).
+   > - **Có `secrets.h`**: tự bật **QEMU Network Bridge** (`tools/qemu_viewer.py`) để kết nối **Backend HTTP**, **MQTT Broker** và tải media giống hệt phần cứng thật!
+
+3. **Build và nạp firmware:**
 
 - **Dùng LittleFS (mặc định):**
   ```bash
@@ -166,10 +201,18 @@ qemu-system-xtensa --version
 qemu-system-xtensa -machine help | grep esp32s3
 ```
 
-### 5.2. Chạy video trên QEMU
-Ở chế độ `QEMU_MODE`, do QEMU không giả lập chip Wi-Fi hay màn hình ST7735 SPI, firmware sẽ:
-- Xuất từng frame JPEG và màn hình chờ (`IDLE`) qua UART0 theo khung `0xAA 0x55 0x46 0x52`.
-- Tự động phát `/media/demo.mjpeg` nếu tệp này tồn tại trong LittleFS hoặc thẻ SD ảo.
+### 5.2. Chạy video trên QEMU (Offline Demo & Online kết nối Backend)
+QEMU của Espressif không giả lập chip Wi-Fi vật lý hay màn hình ST7735 SPI, nên dự án sử dụng cơ chế đóng khung song công trên UART0 với `tools/qemu_viewer.py`:
+- Gói `0xAA 0x55 0x46 0x52` (`FR`): xuất từng frame JPEG và màn hình chờ (`IDLE`).
+- Gói `0xAA 0x55 0x4E 0x54` (`NT`): **QEMU Network Bridge** chuyển tiếp NTP, HTTP (`mqtt-config`, `assignment`, `playback-events`, tải media) và MQTT (`commands`, `acknowledgements`, `heartbeat`) từ máy tính vào QEMU!
+
+Cài thêm thư viện Python cho chế độ online trên QEMU:
+```bash
+pip install pillow paho-mqtt
+```
+
+- **Chế độ Online (kết nối Backend & MQTT thật):** chỉ cần tạo `include/secrets.h` (mục 4.3), build `esp32s3_qemu` hoặc `esp32s3_qemu_sd` rồi chạy bằng `python tools/qemu_viewer.py -- qemu-system-xtensa ...`.
+- **Chế độ Offline Demo (không có `secrets.h`):** firmware tự phát `/media/demo.mjpeg` nếu tệp này tồn tại trong LittleFS hoặc thẻ SD ảo.
 
 **Cách A — Dùng LittleFS (`esp32s3_qemu`):**
 ```bash

@@ -1,7 +1,11 @@
 #include <Arduino.h>
-#include <WiFi.h>
 #include <ArduinoJson.h>
+#ifdef QEMU_MODE
+#include "qemu_net.h"
+#else
+#include <WiFi.h>
 #include <esp_sntp.h>
+#endif
 #include "api.h"
 #include "mqtt.h"
 #include "outbox.h"
@@ -50,7 +54,11 @@ void saveState() {
 
 // Đổi lần gán = phiên mới: lưu trạng thái rồi khởi động lại (Simulator đóng phiên và kết nối lại).
 bool refreshAssignment() {
+#ifdef QEMU_MODE
+  if (!qemuNetOnline()) return false;
+#else
   if (WiFi.status() != WL_CONNECTED) return false;
+#endif
   int version; bool assigned;
   if (fetchAssignment(version, assigned) != ApiStatus::Ok) return false;
   if (!g_dev.known || version != g_dev.assignmentVersion || assigned != g_dev.assigned) {
@@ -67,6 +75,31 @@ bool refreshAssignment() {
 
 // ---- Kết nối mạng và khởi tạo phiên ----
 static void netTask(void*) {
+#ifdef QEMU_MODE
+  setStatus("Bridge connecting");
+  for (;;) {
+    if (!timeValid()) {
+      qemuNetRequestTime();
+      setStatus("Waiting bridge clock");
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    if (!g_started) {
+      MqttConfig cfg;
+      ApiStatus st = fetchMqttConfig(cfg);
+      if (st == ApiStatus::NotReady) { setStatus("Waiting MQTT account"); vTaskDelay(pdMS_TO_TICKS(CONFIG_RETRY_MS)); continue; }
+      if (st == ApiStatus::Unauthorized) { setStatus("Invalid device token"); vTaskDelay(pdMS_TO_TICKS(30000)); continue; }
+      if (st != ApiStatus::Ok) { setStatus("Config error"); vTaskDelay(pdMS_TO_TICKS(CONFIG_RETRY_MS)); continue; }
+      if (g_dev.deviceId != cfg.deviceId) { g_dev.deviceId = cfg.deviceId; g_dev.known = false; saveState(); }
+      if (!refreshAssignment()) { vTaskDelay(pdMS_TO_TICKS(CONFIG_RETRY_MS)); continue; }
+      outboxUnblock();
+      mqttStart(cfg.deviceId, cfg.username, cfg.password);
+      g_started = true;
+      setStatus("MQTT connecting");
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+#else
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
@@ -95,6 +128,7 @@ static void netTask(void*) {
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
+#endif
 }
 
 // ---- Xử lý lệnh tuần tự (tải media có thể mất lâu, nên tách khỏi loop/heartbeat) ----
@@ -137,7 +171,17 @@ void setup() {
   if (g_dev.known && g_dev.assigned) scheduleRestore();   // phát offline từ lịch đã lưu
 
 #ifdef QEMU_MODE
-  // QEMU không giả lập chip Wi-Fi: nếu có sẵn video demo trên LittleFS thì tự phát để kiểm thử hiển thị.
+  qemuNetInit();
+#if HAS_SECRETS_H
+  // Có secrets.h: chạy đầy đủ chế độ online kết nối Backend & MQTT qua QEMU Network Bridge.
+  Serial.println("[qemu] Online mode enabled (using secrets.h via host bridge)");
+  mqttInit();
+  xTaskCreatePinnedToCore(playerTask, "player", 12288, nullptr, 2, nullptr, 1);
+  xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(commandTask, "cmd", 16384, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(syncTask, "sync", 12288, nullptr, 1, nullptr, 0);
+#else
+  // Không có secrets.h: chạy chế độ demo offline từ /media/demo.mjpeg nếu có sẵn.
   if (storage().exists("/media/demo.mjpeg")) {
     Serial.println("[qemu] Found /media/demo.mjpeg -> starting demo video playback");
     if (!g_dev.known) {
@@ -155,6 +199,7 @@ void setup() {
     xSemaphoreGive(g_lock);
   }
   xTaskCreatePinnedToCore(playerTask, "player", 12288, nullptr, 2, nullptr, 1);
+#endif
 #else
   mqttInit();
   xTaskCreatePinnedToCore(playerTask, "player", 12288, nullptr, 2, nullptr, 1);
@@ -165,7 +210,7 @@ void setup() {
 }
 
 void loop() {
-#ifndef QEMU_MODE
+#if !defined(QEMU_MODE) || HAS_SECRETS_H
   mqttTick();            // heartbeat mỗi 10 giây, gửi lại ACK còn tồn
 #endif
   delay(100);

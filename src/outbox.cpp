@@ -4,7 +4,11 @@
 #include "storage.h"
 #include "util.h"
 #include <ArduinoJson.h>
+#ifdef QEMU_MODE
+#include "qemu_net.h"
+#else
 #include <WiFi.h>
+#endif
 
 static bool s_authBlocked = false;
 static uint32_t s_nextAt = 0, s_delay = SYNC_RETRY_FIRST_MS;
@@ -45,7 +49,11 @@ void outboxFinish(const PlayEvent& e, int64_t endedAtMs, const char* result) {
 
 void outboxSyncTick() {
   if (s_authBlocked || millis() < s_nextAt) return;
+#ifdef QEMU_MODE
+  if (!qemuNetOnline() || g_dev.deviceId.isEmpty() || !timeValid()) return;
+#else
   if (WiFi.status() != WL_CONNECTED || g_dev.deviceId.isEmpty() || !timeValid()) return;
+#endif
 
   for (;;) {
     std::vector<String> paths;

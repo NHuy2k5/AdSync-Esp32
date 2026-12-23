@@ -2,3 +2,4 @@
 include/secrets.h
 simulator
 .vscode
+AGENTS.md
