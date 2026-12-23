@@ -1,0 +1,74 @@
+@startuml Phan2_Tai_Media_Va_Don_Bo_Nho
+title Phần 2: Nhận lệnh tải video/ảnh và tự dọn thẻ nhớ
+
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #F0FDF4
+  BorderColor #15803D
+  FontColor #1A202C
+  FontSize 13
+  StartColor #15803D
+  EndColor #15803D
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #D97706
+}
+
+start
+:Nhận được lệnh từ máy chủ
+(Lên lịch phát HOẶC Phát ngay);
+
+if (Lệnh còn hạn và hợp lệ không?) then (Không)
+  :Báo lại cho máy chủ: "Từ chối / Hết hạn";
+  stop
+else (Có)
+endif
+
+if (Có phải file âm thanh?) then (Có)
+  :Báo lại: "Thiết bị chưa hỗ trợ âm thanh";
+  stop
+else (Không - là Ảnh hoặc Video)
+endif
+
+if (File này đã có sẵn trong thẻ nhớ chưa?) then (Có rồi!)
+  :Dùng luôn file cũ, không cần tải lại;
+else (Chưa có)
+  if (Thẻ nhớ còn trống dưới 2 MB?) then (Sắp đầy!)
+    :Xóa các file tạm bị dở;
+    :Xóa bớt video/ảnh cũ nhất
+    (CHỈ xóa file không dùng nữa);
+  else (Còn nhiều chỗ)
+  endif
+
+  :Tải video/ảnh từ đường link của máy chủ
+  lưu tạm vào thư mục `/tmp`;
+
+  if (Tải có thành công không?) then (Lỗi)
+    :Xóa file tải dở;
+    :Báo lại: "Tải thất bại";
+    stop
+  else (Thành công)
+  endif
+
+  :Kiểm tra "dấu vân tay" (SHA-256)
+  để chắc chắn file không bị hỏng hay đổi tráo;
+  :Kiểm tra đúng định dạng ảnh JPEG / video MJPEG;
+
+  if (Kiểm tra đạt hết?) then (Không đạt)
+    :Xóa ngay file lỗi;
+    :Báo lại: "File lỗi / không hỗ trợ";
+    stop
+  else (Đạt!)
+    :Chuyển file vào thư mục chính `/media`;
+  endif
+endif
+
+if (Là lệnh "Lên lịch"?) then (Có)
+  :Lưu lịch phát mới vào thẻ nhớ;
+  :Dọn thêm file cũ không còn trong lịch mới;
+else (Là lệnh "Phát ngay")
+  :Đưa file vào danh sách ưu tiên phát ngay;
+endif
+
+:Báo lại cho máy chủ: "Đã nhận và xử lý xong!";
+stop
+@enduml

@@ -1,0 +1,53 @@
+@startuml Phan3_Phat_Video_Va_Anh
+title Phần 3: Cách ESP32 phát video và ảnh lên màn hình
+
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #1A202C
+  FontSize 13
+  StartColor #C2410C
+  EndColor #C2410C
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #D97706
+}
+
+start
+repeat
+  if (Thiết bị đã được giao cho ai chưa?) then (Chưa)
+    :Hiện màn hình chờ "Chờ gán thiết bị";
+  elseif (Có lệnh "Phát ngay" vừa tới?) then (Có - ưu tiên trước!)
+    :Lấy ảnh/video của lệnh đó;
+    :Ghi nhận "Bắt đầu phát";
+    if (Là Video?) then (Có)
+      :Lần lượt đọc từng khung ảnh
+      và chiếu liên tiếp (như lật sách tranh);
+      :Chiếu tới hết video hoặc có lệnh mới thì dừng;
+    else (Là Ảnh)
+      :Vẽ ảnh lên màn hình;
+    endif
+    :Ghi kết quả: Xong / Bị ngắt / Lỗi;
+  elseif (Đã đến giờ chiếu của một mục trong lịch?) then (Đến giờ!)
+    :Lấy ảnh/video của khung giờ đó;
+    :Ghi nhận "Bắt đầu phát";
+    if (Là Video?) then (Có)
+      if (Bắt đầu muộn hơn giờ hẹn?) then (Có)
+        :Tua nhanh bỏ qua các khung đã lỡ
+        để chiếu đúng đoạn hiện tại;
+      endif
+      :Chiếu từng khung hình lên màn hình
+      (ST7735 thật HOẶC cửa sổ QEMU trên máy tính);
+      :Dừng khi hết video, hết giờ hẹn
+      hoặc có lịch/lệnh mới;
+    else (Là Ảnh)
+      :Vẽ ảnh lên màn hình và giữ tới hết giờ hẹn;
+    endif
+    :Ghi kết quả: Xong / Bị ngắt / Lỗi;
+  else (Chưa tới giờ)
+    :Hiện màn hình chờ "Đang chờ lịch phát";
+  endif
+repeat while (Thiết bị còn bật?) is (Còn)
+
+stop
+@enduml

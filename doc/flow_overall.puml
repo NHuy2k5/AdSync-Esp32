@@ -1,0 +1,171 @@
+@startuml AdSync_ESP32_Overall_Flow
+title Luồng hoạt động AdSync ESP32-S3 (Wi-Fi, MQTT, Tải media, Phát video)
+
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #F4F7FB
+  BorderColor #2B5B84
+  FontColor #1A1A1A
+  StartColor #2B5B84
+  EndColor #2B5B84
+  DiamondBackgroundColor #FFF8E1
+  DiamondBorderColor #C99700
+}
+skinparam note {
+  BackgroundColor #EEF5FF
+  BorderColor #6C93C1
+}
+
+start
+:Khởi động ESP32-S3 (`setup`);
+:Khởi tạo màn hình (`displayInit`)
+- ST7735 (phần cứng thật)
+- UART0 Frame Viewer (`QEMU_MODE`);
+:Mount lưu trữ (`storageBegin`)
+- LittleFS / SD SPI (`esp32s3_sd`) / SD_MMC (`esp32s3_qemu_sd`)
+- Tạo `/media`, `/tmp`, `/events` & dọn `/tmp`;
+:Đọc `/state.json` (`loadState`);
+if (Đã biết & đã gán thiết bị?) then (Có)
+  :Khôi phục lịch offline (`scheduleRestore`);
+endif
+
+if (Chế độ `QEMU_MODE`?) then (Có)
+  if (Có `/media/demo.mjpeg`?) then (Có)
+    :Đưa video demo vào hàng đợi `PLAY` thủ công;
+  else (Không)
+    :Hiển thị `IDLE` trên QEMU viewer;
+  endif
+  :Chạy `playerTask` phát video MJPEG
+  (xuất khung `0xAA 0x55 0x46 0x52` qua UART0);
+  stop
+else (Không - Phần cứng thật)
+  fork
+    partition "netTask (Core 0)" {
+      :Kết nối Wi-Fi (`WIFI_SSID`, `WIFI_PASS`);
+      while (Đã kết nối Wi-Fi?) is (Chưa)
+        :Hiển thị "WiFi connecting";
+        :Đợi 2s;
+      endwhile (Rồi)
+
+      :Khởi chạy SNTP (`pool.ntp.org`, `time.google.com`);
+      while (Giờ UTC hợp lệ?) is (Chưa)
+        :Hiển thị "Waiting NTP";
+        :Đợi 1s;
+      endwhile (Rồi)
+
+      while (Lấy `mqtt-config` thành công?) is (Chưa)
+        :GET `/api/v1/device/mqtt-config` (Bearer token);
+        if (401 Unauthorized?) then (Có)
+          :Báo "Invalid device token", đợi 30s;
+        elseif (409 NotReady?) then (Có)
+          :Báo "Waiting MQTT account", đợi 4s;
+        else (Lỗi khác)
+          :Báo "Config error", đợi 4s;
+        endif
+      endwhile (Rồi)
+
+      :Lưu `deviceId` (nếu đổi) & kiểm tra `assignment`;
+      :Mở khóa `outboxUnblock()`;
+      :Kết nối MQTT Broker (TCP 1883, QoS 1)
+      & subscribe `adsync/devices/{deviceId}/commands`;
+      :Gửi Heartbeat mỗi 10s (`loop` / `mqttTick`);
+    }
+  fork again
+    partition "commandTask (Core 0)" {
+      repeat
+        :Chờ lệnh JSON từ `s_queue` (`mqttNextCommand`);
+        :Kiểm tra `deviceId`, `commandId`, `assignment`;
+        :Kiểm tra hạn dùng `expiresAt` & loại lệnh;
+
+        if (Loại lệnh?) then (PUBLISH_SCHEDULE)
+          :Parse lịch, kiểm tra chồng giờ & chống trùng (`receipts`);
+          if (Cần tải media mới?) then (Có)
+            :Kiểm tra dung lượng (`storageEnsureSpace`)
+            Xóa `/tmp` & media cũ nhất không còn tham chiếu
+            khi trống < `STORAGE_LOW_WATER_BYTES` (2 MB);
+            :Tải HTTP streaming vào `/tmp/*.part`;
+            :Kiểm tra SHA-256 & header JPEG/MJPEG (`FF D8 FF`);
+            if (Hợp lệ?) then (Có)
+              :Đổi tên nguyên tử sang `/media/<sha24>`;
+            else (Không)
+              :Xóa tệp `.part`, tạo ACK `FAILED`;
+            endif
+          endif
+          if (Tất cả media hợp lệ & chưa hết hạn?) then (Có)
+            :Lưu manifest `/schedule-<ver>.json` & `activate()`;
+            :Dọn media cũ không còn trong lịch mới;
+            :Tạo ACK `SUCCEEDED`;
+          endif
+        elseif (PLAY thủ công)
+          if (Media là `IMAGE` hoặc `VIDEO`?) then (Có)
+            if (Đã có trong `/media/<sha24>`?) then (Chưa)
+              :`storageEnsureSpace()` (giữ lịch đang chạy);
+              :Tải vào `/tmp/manual.part` + kiểm tra SHA-256 & header;
+              :Chuyển sang `/tmp/manual.bin`;
+            endif
+            :Đặt `g_manualSlot` & `g_manualPending = true`;
+            :Tạo ACK `SUCCEEDED`;
+          else (`AUDIO` / không hợp lệ)
+            :Tạo ACK `REJECTED` (`INVALID_MEDIA`);
+          endif
+        else (Khác)
+          :Tạo ACK `REJECTED` (`UNSUPPORTED_COMMAND`);
+        endif
+
+        :Gửi ACK lên `acknowledgements`
+        (lưu hàng đợi nếu mất MQTT);
+      repeat while (Thiết bị còn chạy?) is (Có)
+    }
+  fork again
+    partition "playerTask (Core 1)" {
+      repeat
+        if (Đã gán thiết bị?) then (Chưa)
+          :Dừng nội dung (`INTERRUPTED`), hiện "Waiting assignment";
+        elseif (Có lệnh `PLAY` thủ công?) then (Có)
+          :Ghi sự kiện bắt đầu (`outboxStart`);
+          if (`mediaType == VIDEO`?) then (Có)
+            :Phát MJPEG streaming (`MjpegReader` + `TJpg_Decoder`);
+            :Ghi `COMPLETED` (EOF) / `INTERRUPTED` / `FAILED`;
+          else (`IMAGE`)
+            :Vẽ ảnh JPEG (`displayDrawJpegFrame`);
+          endif
+        elseif (Có giờ UTC hợp lệ?) then (Có)
+          :Cập nhật lịch nếu `g_generation` đổi;
+          :Tìm khung giờ đến hạn (`startAt <= now < endAt`);
+          if (Có khung giờ?) then (Có)
+            :Ghi sự kiện bắt đầu (`outboxStart`);
+            if (`mediaType == VIDEO`?) then (Có)
+              :Tính `skipFrames = (now - startAt) * FPS / 1000`;
+              :Phát MJPEG streaming (tua đúng vị trí);
+              :Dừng khi EOF / hết `endAt` / lịch mới / `PLAY` mới;
+              :Ghi `COMPLETED` / `INTERRUPTED` / `FAILED`;
+            else (`IMAGE`)
+              :Vẽ ảnh JPEG lên ST7735;
+              :Chờ đến `endAt` rồi ghi `COMPLETED`;
+            endif
+          else (Không)
+            :Hiện "Waiting schedule";
+          endif
+        else (Chưa)
+          :Hiện "Waiting clock";
+        endif
+      repeat while (Thiết bị còn chạy?) is (Có)
+    }
+  fork again
+    partition "syncTask (Core 0)" {
+      repeat
+        :Mỗi 5s gọi GET `/api/v1/device/assignment`;
+        if (Đổi lần gán / thu hồi?) then (Có)
+          :Lưu `/state.json` & khởi động lại (`ESP.restart()`);
+        endif
+        :Gửi lô ≤ 100 tệp `/events/*.json`
+        lên POST `/playback-events` (backoff 3→60s);
+        :Chỉ xóa tệp khi `inserted + duplicates == batchSize`;
+        :Đợi 1s;
+      repeat while (Thiết bị còn chạy?) is (Có)
+    }
+  end fork
+endif
+
+stop
+@enduml

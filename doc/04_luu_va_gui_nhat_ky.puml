@@ -1,0 +1,45 @@
+@startuml Phan4_Luu_Va_Gui_Nhat_Ky
+title Phần 4: Lưu nhật ký phát và gửi báo cáo về máy chủ
+
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #F5F3FF
+  BorderColor #6D28D9
+  FontColor #1A202C
+  FontSize 13
+  StartColor #6D28D9
+  EndColor #6D28D9
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #D97706
+}
+
+start
+partition "Mỗi lần chiếu xong một ảnh/video" {
+  :Tạo 1 "phiếu báo cáo" nhỏ trong thẻ nhớ (`/events`)
+  gồm: mã lượt phát, tên nội dung, giờ bắt đầu,
+  giờ kết thúc và kết quả (Xong / Bị ngắt / Lỗi);
+  note right
+    Dù bị mất mạng hay cúp điện,
+    phiếu vẫn nằm an toàn trong thẻ nhớ!
+  end note
+}
+
+partition "Cứ mỗi lúc rảnh (kiểm tra tự động)" {
+  if (Có mạng Wi-Fi và có phiếu chưa gửi?) then (Có)
+    :Gom tối đa 100 phiếu vào 1 lần gửi;
+    :Gửi báo cáo lên máy chủ;
+
+    if (Máy chủ xác nhận đã nhận đủ?) then (Đủ rồi!)
+      :Xóa các phiếu đã gửi khỏi thẻ nhớ
+      để đỡ tốn dung lượng;
+    else (Lỗi mạng / máy chủ bận)
+      :Giữ nguyên phiếu trên thẻ nhớ;
+      :Chờ lâu dần rồi thử gửi lại (3s → 6s → ... → 60s);
+    endif
+  else (Mất mạng hoặc hết phiếu)
+    :Chờ lần kiểm tra tiếp theo;
+  endif
+}
+
+stop
+@enduml

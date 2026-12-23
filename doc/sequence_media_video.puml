@@ -1,0 +1,71 @@
+@startuml AdSync_ESP32_Sequence
+title Sơ đồ tuần tự: Kết nối Wi-Fi/MQTT, Tải media & Phát video trên ESP32
+
+actor "Backend / MinIO" as Backend
+participant "MQTT Broker\n(TCP 1883)" as Broker
+participant "ESP32\n(net/cmd/sync)" as ESP
+database "Storage\n(LittleFS / SD)" as Storage
+participant "ESP32\n(playerTask)" as Player
+participant "Display\n(ST7735 / QEMU)" as Display
+
+== 1. Kết nối Wi-Fi, NTP & MQTT ==
+ESP -> ESP: Kết nối Wi-Fi & đồng bộ giờ SNTP
+ESP -> Backend: GET /api/v1/device/mqtt-config\n(Bearer DEVICE_TOKEN)
+Backend --> ESP: 200 { deviceId, username, password }
+ESP -> Backend: GET /api/v1/device/assignment
+Backend --> ESP: 200 { assigned, assignmentVersion }
+ESP -> Broker: CONNECT (QoS 1, clean session, keepalive 15s)
+Broker --> ESP: CONNACK
+ESP -> Broker: SUBSCRIBE adsync/devices/{deviceId}/commands (QoS 1)
+Broker --> ESP: SUBACK (QoS 1)
+loop Mỗi 10 giây
+  ESP -> Broker: PUBLISH heartbeat (deviceId, sentAt, softwareVersion)
+end
+
+== 2. Nhận lệnh & Tải media (PUBLISH_SCHEDULE / PLAY) ==
+Backend -> Broker: PUBLISH command (PUBLISH_SCHEDULE hoặc PLAY)
+Broker -> ESP: Deliver command JSON
+ESP -> Backend: GET /api/v1/device/assignment (xác minh phiên)
+Backend --> ESP: 200 OK
+ESP -> Storage: Kiểm tra cache /media/<sha24>
+alt Chưa có trong cache
+  ESP -> Storage: storageEnsureSpace(2 MB, keepNames)\n(Xóa /tmp & media cũ nhất không dùng nếu gần đầy)
+  ESP -> Backend: GET presigned downloadUrl
+  Backend --> ESP: Stream video MJPEG / ảnh JPEG
+  ESP -> Storage: Ghi /tmp/*.part
+  ESP -> ESP: Kiểm tra SHA-256 & magic (0xFF 0xD8 0xFF)
+  ESP -> Storage: Rename nguyên tử -> /media/<sha24> (hoặc /tmp/manual.bin)
+end
+alt PUBLISH_SCHEDULE
+  ESP -> Storage: Lưu /schedule-<ver>.json (không lưu downloadUrl)
+  ESP -> Player: activate() (tăng g_generation)
+  ESP -> Storage: Dọn media cũ không còn trong lịch mới
+else PLAY thủ công
+  ESP -> Player: g_manualSlot + g_manualPending = true
+end
+ESP -> Broker: PUBLISH acknowledgements (SUCCEEDED / FAILED / REJECTED / EXPIRED)
+
+== 3. Phát video MJPEG & Ghi nhật ký ==
+Player -> Storage: outboxStart() -> ghi /events/<eventId>.json
+Player -> Storage: Mở tệp /media/<sha24> (hoặc /tmp/manual.bin)
+opt Phát theo lịch (đã qua startAt)
+  Player -> Player: Tua nhanh skipFrames = (now - startAt) * FPS / 1000
+end
+loop Từng frame JPEG (0xFFD8 -> 0xFFD9) theo VIDEO_DEFAULT_FPS
+  Player -> Storage: MjpegReader::nextFrame() (đệm 4 KB)
+  Player -> Display: displayDrawJpegFrame()\n(ST7735 giải mã TJpg_Decoder / QEMU gửi gói UART0)
+  Player -> Player: Kiểm tra dừng (EOF / endAt / lịch mới / PLAY mới / thu hồi)
+end
+Player -> Storage: outboxFinish() -> cập nhật COMPLETED / INTERRUPTED / FAILED
+
+== 4. Đồng bộ nhật ký phát (Offline-first) ==
+loop Định kỳ trong syncTask
+  ESP -> Storage: Đọc tối đa 100 tệp /events/*.json
+  ESP -> Backend: POST /api/v1/devices/{deviceId}/playback-events
+  Backend --> ESP: 200 { inserted, duplicates }
+  opt inserted + duplicates == số tệp trong lô
+    ESP -> Storage: Xóa các tệp sự kiện đã xác nhận
+  end
+end
+
+@enduml

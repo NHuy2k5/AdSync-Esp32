@@ -1,0 +1,50 @@
+@startuml Phan1_Ket_Noi_WiFi_MQTT
+title Phần 1: ESP32 kết nối Wi-Fi và MQTT (nhận lệnh từ máy chủ)
+
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #EEF6FF
+  BorderColor #2B6CB0
+  FontColor #1A202C
+  FontSize 13
+  StartColor #2B6CB0
+  EndColor #2B6CB0
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #D97706
+}
+
+start
+:Bật nguồn ESP32;
+:Bật màn hình và đọc thẻ nhớ;
+
+:Kết nối vào mạng Wi-Fi;
+while (Đã vào được Wi-Fi chưa?) is (Chưa)
+  :Màn hình hiện "Đang kết nối Wi-Fi";
+  :Chờ 2 giây rồi thử lại;
+endwhile (Rồi!)
+
+:Hỏi máy chủ giờ trên Internet
+để chỉnh đồng hồ cho đúng;
+while (Đồng hồ đã đúng chưa?) is (Chưa)
+  :Màn hình hiện "Đang chờ chỉnh giờ";
+  :Chờ 1 giây rồi thử lại;
+endwhile (Đúng rồi!)
+
+:Dùng mã bí mật của thiết bị
+để xin "tài khoản MQTT" từ máy chủ;
+while (Máy chủ đã cấp tài khoản chưa?) is (Chưa)
+  :Màn hình hiện thông báo chờ/lỗi;
+  :Chờ vài giây rồi xin lại;
+endwhile (Đã cấp!)
+
+:Kiểm tra thiết bị đã được giao cho người dùng nào chưa;
+:Kết nối vào kênh nhận lệnh (MQTT);
+:Đăng ký lắng nghe lệnh riêng của mình;
+
+repeat
+  :Gửi tin "Tôi vẫn đang online" mỗi 10 giây;
+  :Chờ nhận lệnh mới từ máy chủ;
+repeat while (Thiết bị còn bật?) is (Còn)
+
+stop
+@enduml
