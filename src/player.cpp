@@ -125,7 +125,17 @@ static VideoResult playMjpeg(const Slot& slot, int skipFrames, std::function<boo
     uint32_t frameStart = millis();
     int len = reader.nextFrame(frameBuf, MAX_FRAME_BYTES);
     if (len == 0) {
-      // Hết tệp video
+      // Hết tệp video: lặp lại từ đầu nếu slot.loop = true (chế độ demo QEMU).
+      if (slot.loop && framesShown > 0) {
+        Serial.printf("[video] Loop MJPEG (shown=%d)\n", framesShown);
+        reader.file.seek(0);
+        reader.ioLen = 0;
+        reader.ioPos = 0;
+        skipped = 0;
+        skipFrames = 0;
+        firstFrame = true;
+        continue;
+      }
       if (framesShown == 0 && skipped == 0) res = VideoResult::Failed;
       else res = VideoResult::Completed;
       break;
@@ -233,9 +243,11 @@ void playerTask(void*) {
       idleText = nullptr;
 
       if (current.mediaType == "VIDEO") {
+        // Ghi lại thế hệ lịch hiện tại để chỉ ngắt khi có lịch MỚI thực sự đến trong lúc phát.
+        const uint32_t startGen = g_generation;
         auto shouldStop = [&]() -> bool {
           if (!g_dev.assigned) return true;
-          if (seenGeneration != g_generation) return true;
+          if (startGen != g_generation) return true;
           bool newManual = false;
           xSemaphoreTake(g_lock, portMAX_DELAY);
           newManual = g_manualPending;

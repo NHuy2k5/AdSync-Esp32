@@ -193,6 +193,7 @@ void setup() {
     demo.mediaType = "VIDEO";
     demo.filePath = "/media/demo.mjpeg";
     demo.isManual = true;
+    demo.loop = true;
     xSemaphoreTake(g_lock, portMAX_DELAY);
     g_manualSlot = demo;
     g_manualPending = true;

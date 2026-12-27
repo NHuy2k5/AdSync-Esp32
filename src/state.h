@@ -9,6 +9,7 @@ struct Slot {
   String entryId, mediaId, campaignId, mediaType, checksum, downloadUrl;
   String filePath;          // nếu rỗng thì dùng "/media/" + checksum.substring(0, 24)
   bool isManual = false;    // true nếu là lệnh PLAY thủ công (không phải từ lịch)
+  bool loop = false;        // true để lặp vô hạn (dùng cho demo offline trên QEMU)
   int64_t startAt = 0, endAt = 0;
 };
 

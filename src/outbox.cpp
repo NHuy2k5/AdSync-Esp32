@@ -15,7 +15,17 @@ static uint32_t s_nextAt = 0, s_delay = SYNC_RETRY_FIRST_MS;
 
 void outboxUnblock() { s_authBlocked = false; }
 
-static String eventPath(const String& id) { return "/events/" + id + ".json"; }
+// Rút gọn UUID thành 20 ký tự hex (bỏ dấu '-') để tên tệp "<key>.json.tmp" dài <= 29 ký tự,
+// tương thích giới hạn LFS_NAME_MAX=31 của LittleFS trên ESP-IDF 4.4 (eventId đầy đủ vẫn nằm trong JSON).
+static String eventPath(const String& id) {
+  String key;
+  key.reserve(20);
+  for (size_t i = 0; i < id.length() && key.length() < 20; i++) {
+    char c = id[i];
+    if (c != '-') key += c;
+  }
+  return "/events/" + key + ".json";
+}
 
 static String serialize(const PlayEvent& e, int64_t endedAt, const char* result) {
   JsonDocument d;
@@ -65,12 +75,12 @@ void outboxSyncTick() {
       String name = f.name();
       String path = f.path();
       if (!name.endsWith(".json")) continue;
-      String id = name.substring(0, name.length() - 5);
-      if (!isUuid(id) || id == g_playingEvent) continue;          // lượt đang phát chưa kết thúc
       String text = f.readString();
       JsonDocument ev;
-      if (text.isEmpty() || deserializeJson(ev, text) || String(ev["eventId"] | "") != id) continue;
-      if (!ev["result"].is<const char*>()) {                      // bị cắt giữa chừng (mất điện): INTERRUPTED
+      if (text.isEmpty() || deserializeJson(ev, text)) continue;
+      String evId = ev["eventId"] | "";
+      if (!isUuid(evId) || evId == g_playingEvent) continue;        // lượt đang phát chưa kết thúc
+      if (!ev["result"].is<const char*>()) {                        // bị cắt giữa chừng (mất điện): INTERRUPTED
         ev["endedAt"] = ev["startedAt"];
         ev["result"] = "INTERRUPTED";
       }
