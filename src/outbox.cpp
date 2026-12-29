@@ -5,7 +5,7 @@
 #include "util.h"
 #include <ArduinoJson.h>
 #ifdef QEMU_MODE
-#include "qemu_net.h"
+#include "openeth_mac.h"
 #else
 #include <WiFi.h>
 #endif
@@ -60,7 +60,7 @@ void outboxFinish(const PlayEvent& e, int64_t endedAtMs, const char* result) {
 void outboxSyncTick() {
   if (s_authBlocked || millis() < s_nextAt) return;
 #ifdef QEMU_MODE
-  if (!qemuNetOnline() || g_dev.deviceId.isEmpty() || !timeValid()) return;
+  if (!qemuOpenEthConnected() || g_dev.deviceId.isEmpty() || !timeValid()) return;
 #else
   if (WiFi.status() != WL_CONNECTED || g_dev.deviceId.isEmpty() || !timeValid()) return;
 #endif

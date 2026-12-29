@@ -1,7 +1,9 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#ifdef QEMU_MODE
+#if defined(QEMU_MODE)
+#include "openeth_mac.h"
 #include "qemu_net.h"
+#include <esp_sntp.h>
 #else
 #include <WiFi.h>
 #include <esp_sntp.h>
@@ -55,8 +57,10 @@ void saveState() {
 
 // Đổi lần gán = phiên mới: lưu trạng thái rồi khởi động lại (Simulator đóng phiên và kết nối lại).
 bool refreshAssignment() {
-#ifdef QEMU_MODE
-  if (!qemuNetOnline()) return false;
+#if defined(QEMU_OPENETH)
+  if (!qemuOpenEthConnected()) return false;
+#elif defined(QEMU_MODE)
+  return false;
 #else
   if (WiFi.status() != WL_CONNECTED) return false;
 #endif
@@ -76,12 +80,23 @@ bool refreshAssignment() {
 
 // ---- Kết nối mạng và khởi tạo phiên ----
 static void netTask(void*) {
-#ifdef QEMU_MODE
-  setStatus("Bridge connecting");
+#if defined(QEMU_OPENETH)
+  setStatus("OpenEth starting");
+  if (!qemuOpenEthStart()) {
+    setStatus("OpenEth error");
+    vTaskDelay(pdMS_TO_TICKS(5000));
+  }
+  bool sntpStarted = false;
   for (;;) {
+    if (!qemuOpenEthConnected()) {
+      setStatus("Ethernet DHCP");
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    if (!sntpStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); sntpStarted = true; }
     if (!timeValid()) {
       qemuNetRequestTime();
-      setStatus("Waiting bridge clock");
+      setStatus("Waiting NTP");
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
@@ -100,6 +115,8 @@ static void netTask(void*) {
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
+#elif defined(QEMU_MODE)
+  vTaskDelete(nullptr);
 #else
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -164,6 +181,15 @@ void setup() {
   Serial.begin(QEMU_SERIAL_BAUD);
   delay(200);
   Serial.println("[boot] AdSync ESP32-S3 QEMU mode");
+#ifdef BOARD_HAS_PSRAM
+  if (psramFound()) {
+    Serial.printf("[boot] PSRAM enabled: total=%u KB, free=%u KB\n",
+                  (unsigned)(ESP.getPsramSize() / 1024),
+                  (unsigned)(ESP.getFreePsram() / 1024));
+  } else {
+    Serial.println("[boot] PSRAM NOT detected (pass -m 8M to QEMU)");
+  }
+#endif
 #else
   Serial.begin(115200);
 #endif
@@ -176,8 +202,11 @@ void setup() {
 #ifdef QEMU_MODE
   qemuNetInit();
 #if HAS_SECRETS_H
-  // Có secrets.h: chạy đầy đủ chế độ online kết nối Backend & MQTT qua QEMU Network Bridge.
+#if defined(QEMU_OPENETH)
+  Serial.println("[qemu] Online mode enabled (QEMU open_eth virtual NIC)");
+#else
   Serial.println("[qemu] Online mode enabled (using secrets.h via host bridge)");
+#endif
   mqttInit();
   xTaskCreatePinnedToCore(playerTask, "player", 12288, nullptr, 2, nullptr, 1);
   xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 1, nullptr, 0);

@@ -8,3 +8,4 @@ data/
 test*.mp4
 video*.mp4
 tools/__pycache__
+sdcard.img

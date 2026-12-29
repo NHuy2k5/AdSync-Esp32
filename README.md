@@ -10,7 +10,8 @@ Thiết bị phát quảng cáo tương thích giao thức Backend AdSync và h�
 | `esp32s3` | Phần cứng thật ESP32-S3 | ST7735 (`TFT_eSPI`, 160×128) | **LittleFS** (flash) |
 | `esp32s3_sd` | Phần cứng thật ESP32-S3 | ST7735 (`TFT_eSPI`, 160×128) | **Thẻ SD qua SPI** (`USE_SD_CARD`) |
 | `esp32s3_qemu` | Giả lập **QEMU** | Cửa sổ `tools/qemu_viewer.py` qua UART0 | **LittleFS** (flash ảo 16 MB) |
-| `esp32s3_qemu_sd` | Giả lập **QEMU** | Cửa sổ `tools/qemu_viewer.py` qua UART0 | **Thẻ SD ảo SDMMC** (`USE_SD_MMC`, mặc định 2 GB) |
+| `esp32s3_qemu_sd` | Giả lập **QEMU** | Cửa sổ `tools/qemu_viewer.py` qua UART0 | **Thẻ SD ảo SDMMC** (`USE_SD_MMC`, lũy thừa 2: `128 MB` / `2048 MB`) |
+| `esp32s3_qemu_sd_net` | Giả lập **QEMU** (`-nic user,model=open_eth`, `-m 8M`) | Cửa sổ `tools/qemu_viewer.py` (resize giữ tỉ lệ) | **Thẻ SD ảo SDMMC** + **8 MB PSRAM (`qio_qspi`)** + **Ethernet ảo `open_eth`** |
 
 ## 2. Cấu trúc mã nguồn
 
@@ -22,12 +23,13 @@ Thiết bị phát quảng cáo tương thích giao thức Backend AdSync và h�
 | `src/schedule.cpp` | Kiểm tra lệnh (`PUBLISH_SCHEDULE`, `PLAY`), tải + SHA-256, manifest, receipts chống trùng | `schedule-cache.js` |
 | `src/outbox.cpp` | Mỗi sự kiện một tệp trong `/events`, lô ≤ 100, backoff 3→60 s | `playback-events.js` |
 | `src/player.cpp` | Phát ảnh JPEG & video MJPEG streaming, tua theo `startAt`, lệnh `PLAY` thủ công | `schedule-playback.js` |
-| `src/display.cpp` | Trừu tượng màn hình: ST7735 (`TFT_eSPI`) hoặc khung UART0 cho QEMU | — |
-| `src/qemu_net.cpp` | Cầu nối mạng UART0 (`QEMU_MODE`) giúp QEMU kết nối Backend/MQTT thật | — |
-| `src/storage.cpp` | Trừu tượng lưu trữ (`LittleFS` / `SD` SPI / `SD_MMC`), tự dọn tệp cũ khi gần đầy | — |
+| `src/display.cpp` | Trừu tượng màn hình: ST7735 (`TFT_eSPI`) hoặc khung UART0 cho QEMU (hỗ trợ `displayDrawJpegFile()` streaming 2 KB) | — |
+| `src/openeth_mac.c` | Driver OpenCores Ethernet (`open_eth`, MMIO `0x600CD000` / `0x600CD400`) cho `esp32s3_qemu_sd_net` | — |
+| `src/qemu_net.cpp` | Chỉ giữ đồng bộ giờ UTC từ host (`MSG_TIME_REQ`/`RESP`) và khóa TX `qemuTxLock()` (đã bỏ cầu nối mạng UART0) | — |
+| `src/storage.cpp` | Trừu tượng lưu trữ (`LittleFS` / `SD` SPI / `SD_MMC` 1-bit `setPins(39, 38, 40)`), tự dọn tệp cũ khi gần đầy | — |
 | `tools/convert_to_mjpeg.py` | Chuyển video MP4 (H.264) sang MJPEG baseline 160×128 bằng `ffmpeg` | — |
-| `tools/make_sdcard.py` | Tạo ảnh đĩa thẻ SD ảo FAT32 (`sdcard.img`, mặc định 2 GB) cho QEMU | — |
-| `tools/qemu_viewer.py` | Hiển thị video trực tiếp từ UART0 của QEMU kèm FPS & log | — |
+| `tools/make_sdcard.py` | Tạo ảnh đĩa thẻ SD ảo FAT32 (`sdcard.img`, kích thước phải là lũy thừa của 2) cho QEMU | — |
+| `tools/qemu_viewer.py` | Hiển thị ảnh/video trực tiếp từ UART0 (resize/phóng to giữ tỉ lệ không dãn), FPS & log + `NetBridge` | — |
 
 ## 3. Hỗ trợ video, lệnh & tự dọn bộ nhớ
 
@@ -114,9 +116,9 @@ Script sẽ in kích thước tệp và mã **SHA-256** để dùng khi tạo me
    #define DEVICE_TOKEN   "dan-token-43-ky-tu-vao-day"
    ```
 
-   > Khi chạy giả lập **`esp32s3_qemu` / `esp32s3_qemu_sd`**:
-   > - **Không có `secrets.h`**: chạy chế độ demo offline (tự phát `/media/demo.mjpeg`).
-   > - **Có `secrets.h`**: tự bật **QEMU Network Bridge** (`tools/qemu_viewer.py`) để kết nối **Backend HTTP**, **MQTT Broker** và tải media giống hệt phần cứng thật!
+   > Khi chạy giả lập **`esp32s3_qemu` / `esp32s3_qemu_sd` / `esp32s3_qemu_sd_net`**:
+   > - **Không có `secrets.h`**: chạy chế độ demo offline (tự phát `/media/video1.mjpeg` → `/media/video2.mjpeg` hoặc `/media/demo.mjpeg`).
+   > - **Có `secrets.h`** (mọi môi trường QEMU `esp32s3_qemu` / `esp32s3_qemu_sd` / `esp32s3_qemu_sd_net`): đều chạy trực tiếp qua **mạng ảo `open_eth`** (`-nic user,model=open_eth`), trỏ `BACKEND_URL` và `MQTT_HOST` về **`10.0.2.2`** (gateway trỏ về `127.0.0.1` của máy host), tải media trực tiếp **~1 MB/s**. **Đã bỏ hẳn cầu nối mạng UART0.**
 
 3. **Build và nạp firmware:**
 
@@ -246,6 +248,31 @@ python tools/qemu_viewer.py -- qemu-system-xtensa -nographic -machine esp32s3 \
 ```
 
 ---
+
+**Cách C — Khuyên dùng cho chế độ Online: Thẻ SD ảo + Mạng ảo `open_eth` + 8 MB PSRAM (`esp32s3_qemu_sd_net`):**
+```bash
+# 1. Tạo ảnh thẻ SD ảo FAT32 (QEMU bắt buộc kích thước là lũy thừa của 2, vd 128 MB hoặc 2048 MB)
+python3 tools/make_sdcard.py data/media/video1.mjpeg data/media/video2.mjpeg --out sdcard.img --size-mb 128
+
+# 2. Build firmware (giữ nguyên espressif32@6.9.0, bật Quad PSRAM qio_qspi + driver open_eth)
+pio run -e esp32s3_qemu_sd_net
+
+# 3. Ghép flash_sd_net.bin (bootloader @ 0x0, partitions @ 0x8000, boot_app0 @ 0xe000, firmware @ 0x10000)
+
+# 4. Chạy QEMU kèm -m 8M, -nic user,model=open_eth và KHÔNG dùng -nographic (tránh Ctrl-A c vào monitor)
+python tools/qemu_viewer.py --scale 2 -- qemu-system-xtensa \
+  -display none -monitor none -serial stdio \
+  -machine esp32s3 -m 8M -nic user,model=open_eth \
+  -drive file=flash_sd_net.bin,if=mtd,format=raw \
+  -drive file=sdcard.img,if=sd,format=raw
+```
+> **Lưu ý khi dùng `QEMU`:**
+> - **Không dùng `-nographic`** khi truyền ảnh/video/file nhị phân qua UART0 vì chuỗi byte `0x01 0x63` (`Ctrl-A c`) sẽ làm QEMU chuyển sang `(qemu)` monitor và rớt dữ liệu. Luôn dùng **`-display none -monitor none -serial stdio`**.
+> - **Kích thước thẻ SD ảo** phải là lũy thừa của 2 (`32`, `64`, `128`, `256`, `512`, `1024`, `2048` MB).
+> - **PSRAM ảo trên QEMU 9.2.2 `esp32s3`** dùng chế độ **Quad (`qio_qspi`)** kèm `-m 8M` (hiển thị `[boot] PSRAM enabled: total=8189 KB`), không dùng `qio_opi`.
+> - **Giới hạn lệnh lịch MQTT (`PUBLISH_SCHEDULE`)**: mặc định `8192 byte` (`ADSYNC_MQTT_MAX_SCHEDULE_PAYLOAD_BYTES` / `MAX_COMMAND_BYTES`), an toàn cho ~**10 entry** kèm presigned URL MinIO. Gửi quá nhiều entry (vd 25) sẽ báo `COMMAND_PAYLOAD_TOO_LARGE`.
+> - **Cửa sổ `tools/qemu_viewer.py`**: hỗ trợ kéo resize và phóng to toàn màn hình, ảnh & video tự scale theo tỉ lệ gốc (letterbox/pillarbox, không dãn hình).
+> - **Ảnh JPEG lớn trên phần cứng thật**: với ESP32-S3 có PSRAM (`esp32s3` / `esp32s3_sd`), `allocBuf()` cấp phát vào PSRAM bình thường; tuy nhiên `TJpg_Decoder` chỉ hỗ trợ **JPEG baseline** và thu nhỏ tối đa `1/8` (`scale <= 8`), nên vẫn nên resize ảnh về `160×128` hoặc `320×200`.
 
 ## 6. Giới hạn hiện tại & điểm dễ lỗi khi build lần đầu
 - **Chưa hỗ trợ âm thanh** (cần thêm DAC/I2S ngoài và bộ giải mã audio).

@@ -20,6 +20,10 @@ static uint8_t* allocBuf(size_t size) {
 
 // Đọc JPEG tĩnh đã xác minh từ bộ nhớ và hiển thị lên màn hình (ST7735 hoặc QEMU viewer).
 static bool drawJpeg(const Slot& slot) {
+#ifdef QEMU_MODE
+  // Trên QEMU (không có PSRAM), stream thẳng tệp ảnh ra viewer để hỗ trợ ảnh > 320 KB.
+  return displayDrawJpegFile(slotPath(slot), true);
+#else
   File f = storage().open(slotPath(slot), "r");
   if (!f) return false;
   size_t n = f.size();
@@ -31,6 +35,7 @@ static bool drawJpeg(const Slot& slot) {
   bool ok = (got == n) && displayDrawJpegFrame(buf, n, true);
   free(buf);
   return ok;
+#endif
 }
 
 // Bộ đọc streaming từng frame JPEG (SOI 0xFFD8 -> EOI 0xFFD9) từ tệp MJPEG.

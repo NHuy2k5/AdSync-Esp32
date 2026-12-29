@@ -53,6 +53,7 @@ bool displayDrawJpegFrame(const uint8_t* data, size_t len, bool clearBg) {
 
 #else  // QEMU_MODE: xuất frame đóng khung qua UART0 cho tools/qemu_viewer.py
 #include "qemu_net.h"
+#include "storage.h"
 
 // Giao thức frame:
 //   [0..3]  Magic: 0xAA 0x55 0x46 0x52 ("FR")
@@ -131,6 +132,44 @@ bool displayDrawJpegFrame(const uint8_t* data, size_t len, bool) {
   }
   sendPacket(2, data, (uint32_t)len);
   return true;
+}
+
+bool displayDrawJpegFile(const String& path, bool) {
+  File f = storage().open(path, "r");
+  if (!f) return false;
+  size_t total = f.size();
+  if (total < 4 || total > MAX_MEDIA_BYTES) {
+    f.close();
+    return false;
+  }
+  uint8_t magic[3] = {0, 0, 0};
+  if (f.read(magic, 3) != 3 || magic[0] != 0xFF || magic[1] != 0xD8 || magic[2] != 0xFF) {
+    f.close();
+    return false;
+  }
+  f.seek(0);
+
+  // Stream từng khối 2 KB thẳng ra UART0, chỉ tốn bộ đệm tĩnh nhỏ trên stack (không cần PSRAM).
+  uint8_t buf[2048];
+  uint8_t format = 2;
+  qemuTxLock();
+  Serial.write(kFrameMagic, sizeof(kFrameMagic));
+  writeU16LE(DISPLAY_WIDTH);
+  writeU16LE(DISPLAY_HEIGHT);
+  Serial.write(&format, 1);
+  writeU32LE((uint32_t)total);
+  size_t sent = 0;
+  while (sent < total) {
+    size_t toRead = min(sizeof(buf), total - sent);
+    int n = f.read(buf, toRead);
+    if (n <= 0) break;
+    Serial.write(buf, (size_t)n);
+    sent += (size_t)n;
+  }
+  qemuTxUnlock();
+  f.close();
+  Serial.printf("[display] Streamed JPEG %s (%u/%u B)\n", path.c_str(), (unsigned)sent, (unsigned)total);
+  return sent == total;
 }
 
 #endif

@@ -25,6 +25,8 @@ fs::FS& storage() {
 
 bool storageBegin() {
 #if defined(USE_SD_MMC)
+  // Trên ESP32-S3 (kể cả QEMU), Arduino SD_MMC yêu cầu setPins(CLK, CMD, D0) trước begin().
+  SD_MMC.setPins(39, 38, 40);
   // Dùng chế độ 1-bit để tương thích rộng với cả QEMU (-drive if=sd) và ESP32-S3.
   if (!SD_MMC.begin("/sdcard", true)) {
     Serial.println("[storage] SD_MMC mount failed");

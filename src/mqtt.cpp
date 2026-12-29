@@ -4,17 +4,9 @@
 #include "util.h"
 #include <ArduinoJson.h>
 #include <map>
-#ifdef QEMU_MODE
-#include "qemu_net.h"
-#else
 #include <mqtt_client.h>
-#endif
 
-#ifndef QEMU_MODE
 static esp_mqtt_client_handle_t s_client = nullptr;
-#else
-static bool s_qemuStarted = false;
-#endif
 static String s_base, s_commandsTopic, s_host, s_user, s_pass, s_clientId;
 static volatile bool s_connected = false, s_subscribed = false;
 static volatile bool s_heartbeatNow = false, s_flushAcks = false;
@@ -30,42 +22,6 @@ void mqttInit() {
   s_pendingLock = xSemaphoreCreateMutex();
 }
 
-#ifdef QEMU_MODE
-static void onQemuMqttState(bool connected) {
-  s_connected = connected;
-  s_subscribed = connected;
-  if (connected) {
-    s_heartbeatNow = true;
-    s_flushAcks = true;
-    setStatus("Online");
-  } else {
-    setStatus("MQTT reconnecting");
-  }
-}
-
-static void onQemuMqttCommand(const String& body) {
-  if (body.length() > MAX_COMMAND_BYTES) return;
-  String* msg = new String(body);
-  if (xQueueSend(s_queue, &msg, 0) != pdTRUE) delete msg;
-}
-
-void mqttStart(const String& deviceId, const String& user, const String& pass) {
-  if (s_qemuStarted) return;
-  s_qemuStarted = true;
-  s_base = "adsync/devices/" + deviceId;
-  s_commandsTopic = s_base + "/commands";
-  qemuMqttSetCallbacks(onQemuMqttState, onQemuMqttCommand);
-  qemuMqttStart(MQTT_HOST, MQTT_PORT, deviceId, user, pass);
-}
-
-bool mqttReady() { return s_connected && s_subscribed; }
-
-static bool publish(const char* suffix, const String& body) {
-  if (!mqttReady()) return false;
-  String topic = s_base + "/" + suffix;
-  return qemuMqttPublish(topic, body);
-}
-#else
 static void onData(esp_mqtt_event_handle_t ev) {
   if (ev->current_data_offset == 0) {
     free(s_buf);
@@ -150,11 +106,10 @@ static bool publish(const char* suffix, const String& body) {
   String topic = s_base + "/" + suffix;
   return esp_mqtt_client_publish(s_client, topic.c_str(), body.c_str(), body.length(), 1, 0) >= 0;
 }
-#endif
 
 void mqttSendAck(const String& commandId, const String& ackJson) {
   if (publish("acknowledgements", ackJson)) {
-    Serial.printf("ACK sent %s\n", commandId.c_str());
+    Serial.printf("ACK sent %s %s\n", commandId.c_str(), ackJson.c_str());
     return;
   }
   xSemaphoreTake(s_pendingLock, portMAX_DELAY);
