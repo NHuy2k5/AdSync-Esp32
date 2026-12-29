@@ -1,28 +1,12 @@
 @startuml Phan1_Ket_Noi_WiFi_MQTT
-title Phần 1: ESP32 kết nối Wi-Fi và MQTT (nhận lệnh từ máy chủ)
-
-skinparam backgroundColor #FFFFFF
-skinparam activity {
-  BackgroundColor #EEF6FF
-  BorderColor #2B6CB0
-  FontColor #1A202C
-  FontSize 13
-  StartColor #2B6CB0
-  EndColor #2B6CB0
-  DiamondBackgroundColor #FFFBEB
-  DiamondBorderColor #D97706
-}
+title ESP32 kết nối Wi-Fi và MQTT (nhận lệnh từ máy chủ)
 
 start
 :Bật nguồn ESP32;
 :Bật màn hình và đọc thẻ nhớ;
 
 :Kết nối vào mạng Wi-Fi;
-note right
-  Nếu chạy giả lập QEMU (có `secrets.h`):
-  máy tính làm "cầu nối mạng" thay cho Wi-Fi
-  qua `tools/qemu_viewer.py`.
-end note
+
 while (Đã vào được Wi-Fi chưa?) is (Chưa)
   :Màn hình hiện "Đang kết nối Wi-Fi";
   :Chờ 2 giây rồi thử lại;

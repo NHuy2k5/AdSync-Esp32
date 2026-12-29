@@ -1,18 +1,6 @@
 @startuml Phan2_Tai_Media_Va_Don_Bo_Nho
 title Phần 2: Nhận lệnh tải video/ảnh và tự dọn thẻ nhớ
 
-skinparam backgroundColor #FFFFFF
-skinparam activity {
-  BackgroundColor #F0FDF4
-  BorderColor #15803D
-  FontColor #1A202C
-  FontSize 13
-  StartColor #15803D
-  EndColor #15803D
-  DiamondBackgroundColor #FFFBEB
-  DiamondBorderColor #D97706
-}
-
 start
 :Nhận được lệnh từ máy chủ
 (Lên lịch phát HOẶC Phát ngay);

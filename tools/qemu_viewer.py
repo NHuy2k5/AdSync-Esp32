@@ -57,6 +57,164 @@ MSG_MQTT_STATE    = 0xA0
 MSG_MQTT_CMD      = 0xA1
 
 
+class _MinimalMqttMsg:
+    def __init__(self, topic: str, payload: bytes, retain: bool = False):
+        self.topic = topic
+        self.payload = payload
+        self.retain = retain
+
+
+class _MinimalMqttClient:
+    """MQTT 3.1.1 TCP client tối giản (chỉ dùng stdlib) khi chưa cài paho-mqtt."""
+
+    def __init__(self, client_id: str):
+        self.client_id = client_id
+        self.username = ""
+        self.password = ""
+        self.on_connect = None
+        self.on_disconnect = None
+        self.on_message = None
+        self._sock = None
+        self._lock = threading.Lock()
+        self._running = False
+        self._pkt_id = 1
+        self._thread = None
+
+    def username_pw_set(self, username: str, password: str = ""):
+        self.username = username or ""
+        self.password = password or ""
+
+    @staticmethod
+    def _enc_str(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return struct.pack("!H", len(b)) + b
+
+    @staticmethod
+    def _enc_len(n: int) -> bytes:
+        out = bytearray()
+        while True:
+            byte = n & 0x7F
+            n >>= 7
+            if n:
+                byte |= 0x80
+            out.append(byte)
+            if not n:
+                break
+        return bytes(out)
+
+    def _recv_exact(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self._sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("EOF")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _recv_rem_len(self) -> int:
+        mult = 1
+        val = 0
+        while True:
+            b = self._recv_exact(1)[0]
+            val += (b & 0x7F) * mult
+            if (b & 0x80) == 0:
+                return val
+            mult *= 128
+
+    def _send(self, raw: bytes):
+        with self._lock:
+            if self._sock:
+                self._sock.sendall(raw)
+
+    def connect(self, host: str, port: int = 1883, keepalive: int = 15):
+        self._sock = socket.create_connection((host, port), timeout=10)
+        self._sock.settimeout(None)
+        flags = 0x02  # clean session
+        payload = self._enc_str(self.client_id)
+        if self.username:
+            flags |= 0x80
+            payload += self._enc_str(self.username)
+        if self.password:
+            flags |= 0x40
+            payload += self._enc_str(self.password)
+        vh = self._enc_str("MQTT") + bytes([4, flags]) + struct.pack("!H", keepalive)
+        body = vh + payload
+        self._send(b"\x10" + self._enc_len(len(body)) + body)
+
+    def subscribe(self, topic: str, qos: int = 1):
+        pid = self._pkt_id
+        self._pkt_id = (self._pkt_id % 65535) + 1
+        body = struct.pack("!H", pid) + self._enc_str(topic) + bytes([qos])
+        self._send(b"\x82" + self._enc_len(len(body)) + body)
+
+    def publish(self, topic: str, body: str, qos: int = 1, retain: bool = False):
+        header = 0x30 | ((qos & 0x03) << 1) | (1 if retain else 0)
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        payload = self._enc_str(topic)
+        if qos > 0:
+            pid = self._pkt_id
+            self._pkt_id = (self._pkt_id % 65535) + 1
+            payload += struct.pack("!H", pid)
+        payload += data
+        self._send(bytes([header]) + self._enc_len(len(payload)) + payload)
+
+    def loop_start(self):
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self):
+        try:
+            while self._running and self._sock:
+                h = self._recv_exact(1)[0]
+                rem = self._recv_rem_len()
+                body = self._recv_exact(rem) if rem > 0 else b""
+                ptype = h >> 4
+                if ptype == 2:  # CONNACK
+                    rc = body[1] if len(body) >= 2 else 1
+                    if self.on_connect:
+                        self.on_connect(self, None, None, rc)
+                elif ptype == 3:  # PUBLISH
+                    qos = (h >> 1) & 0x03
+                    retain = bool(h & 0x01)
+                    tlen = struct.unpack_from("!H", body, 0)[0]
+                    topic = body[2:2 + tlen].decode("utf-8", errors="replace")
+                    idx = 2 + tlen
+                    pid = None
+                    if qos > 0:
+                        pid = struct.unpack_from("!H", body, idx)[0]
+                        idx += 2
+                    payload = body[idx:]
+                    if qos == 1 and pid is not None:
+                        self._send(b"\x40\x02" + struct.pack("!H", pid))
+                    if self.on_message:
+                        self.on_message(self, None, _MinimalMqttMsg(topic, payload, retain))
+                elif ptype == 13:  # PINGRESP
+                    pass
+        except Exception:
+            pass
+        finally:
+            if self.on_disconnect:
+                self.on_disconnect(self, None, 0)
+
+    def loop_stop(self):
+        self._running = False
+
+    def disconnect(self):
+        self._running = False
+        with self._lock:
+            if self._sock:
+                try:
+                    self._sock.sendall(b"\xe0\x00")
+                except Exception:
+                    pass
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
+
+
 class NetBridge:
     """Chuyển tiếp HTTP, NTP và MQTT từ QEMU ra mạng thật của máy host."""
 
@@ -70,7 +228,12 @@ class NetBridge:
         pkt = NET_MAGIC + struct.pack("<BI", msg_type, len(payload)) + payload
         with self.write_lock:
             try:
-                self.write_fn(pkt)
+                # Ghi theo từng lát 16 byte để tuyệt đối không tràn FIFO UART0 mô phỏng trên QEMU ESP32-S3.
+                step = 16
+                for i in range(0, len(pkt), step):
+                    self.write_fn(pkt[i:i + step])
+                    if i + step < len(pkt):
+                        time.sleep(0.002)
             except Exception as exc:
                 print(f"\n[bridge] Write error: {exc}", file=sys.stderr, flush=True)
 
@@ -139,7 +302,7 @@ class NetBridge:
                 if status != 200:
                     return
                 while True:
-                    chunk = resp.read(4096)
+                    chunk = resp.read(1024)
                     if not chunk:
                         break
                     hdr = struct.pack("<II", req_id, len(chunk))
@@ -153,14 +316,6 @@ class NetBridge:
             self.send_json(MSG_HTTP_DL_META, {"id": req_id, "status": 0, "len": -1})
 
     def _do_mqtt_start(self, data: dict):
-        try:
-            import paho.mqtt.client as mqtt
-        except ImportError:
-            print("\n[bridge] Cần cài paho-mqtt để dùng MQTT trên QEMU: pip install paho-mqtt",
-                  file=sys.stderr, flush=True)
-            self.send_json(MSG_MQTT_STATE, {"connected": False})
-            return
-
         if self.mqtt_client is not None:
             try:
                 self.mqtt_client.loop_stop()
@@ -171,16 +326,21 @@ class NetBridge:
         device_id = data["deviceId"]
         cmd_topic = f"adsync/devices/{device_id}/commands"
 
-        # Hỗ trợ cả paho-mqtt 1.x và 2.x
         try:
-            client = mqtt.Client(
-                callback_api_version=mqtt.CallbackAPIVersion.VERSION1,
-                client_id=device_id,
-                clean_session=True,
-                protocol=mqtt.MQTTv311,
-            )
-        except AttributeError:
-            client = mqtt.Client(client_id=device_id, clean_session=True, protocol=mqtt.MQTTv311)
+            import paho.mqtt.client as mqtt
+            # Hỗ trợ cả paho-mqtt 1.x và 2.x
+            try:
+                client = mqtt.Client(
+                    callback_api_version=mqtt.CallbackAPIVersion.VERSION1,
+                    client_id=device_id,
+                    clean_session=True,
+                    protocol=mqtt.MQTTv311,
+                )
+            except AttributeError:
+                client = mqtt.Client(client_id=device_id, clean_session=True, protocol=mqtt.MQTTv311)
+        except ImportError:
+            print("\n[bridge] paho-mqtt chưa cài -> dùng MQTT 3.1.1 client tích hợp sẵn (stdlib)", flush=True)
+            client = _MinimalMqttClient(device_id)
 
         client.username_pw_set(data["username"], data["password"])
 
@@ -357,9 +517,13 @@ class ViewerApp:
 
     def draw_jpeg(self, payload):
         img = Image.open(io.BytesIO(payload)).convert("RGB")
+        orig_w, orig_h = img.size
         cw = self.width * self.scale
         ch = self.height * self.scale
-        img.thumbnail((cw, ch), Image.Resampling.NEAREST)
+        ratio = min(cw / orig_w, ch / orig_h)
+        new_size = (max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio)))
+        if new_size != (orig_w, orig_h):
+            img = img.resize(new_size, Image.Resampling.NEAREST)
         self.photo = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
         self.canvas.create_image(cw // 2, ch // 2, image=self.photo, anchor="center")
@@ -368,7 +532,7 @@ class ViewerApp:
         self.frame_times.append(now)
         self.frame_times = [t for t in self.frame_times if now - t <= 2.0]
         fps = len(self.frame_times) / 2.0 if len(self.frame_times) > 1 else 0.0
-        self.status_var.set(f"VIDEO | {img.width}x{img.height} | {fps:.1f} FPS | {len(payload)} B/frame")
+        self.status_var.set(f"VIDEO | {orig_w}x{orig_h} | {fps:.1f} FPS | {len(payload)} B/frame")
 
     def poll(self):
         while True:

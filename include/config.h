@@ -45,7 +45,9 @@
 #define STORAGE_LOW_WATER_BYTES (2 * 1024 * 1024)  // ngưỡng cảnh báo gần đầy: dọn media không còn dùng
 #define STORAGE_CLEAN_MARGIN_BYTES (512 * 1024)    // dung lượng dự phòng khi tải tệp mới
 #define MAX_FRAME_BYTES     (128 * 1024)    // kích thước tối đa một frame JPEG trong video MJPEG
+#ifndef VIDEO_DEFAULT_FPS
 #define VIDEO_DEFAULT_FPS   10              // tốc độ phát mặc định cho luồng MJPEG thô
+#endif
 #define MJPEG_READ_BUF_SIZE 4096            // bộ đệm đọc streaming MJPEG từ flash/SD
 #define MANUAL_MEDIA_PATH   "/tmp/manual.bin"
 #define SYNC_RETRY_FIRST_MS 3000

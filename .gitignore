@@ -3,5 +3,8 @@ include/secrets.h
 simulator
 .vscode
 AGENTS.md
-flash.bin
+flash*.bin
 data/
+test*.mp4
+video*.mp4
+tools/__pycache__

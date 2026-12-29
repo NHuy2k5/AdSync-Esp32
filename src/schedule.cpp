@@ -104,11 +104,17 @@ bool validUrl(const String& u) {
 
 bool parseSchedule(JsonObjectConst cmd, Parsed& out) {
   int64_t ms;
-  if (!parseInstant(cmd["issuedAt"] | "", ms, &out.issuedOrder)) return false;
+  if (!parseInstant(cmd["issuedAt"] | "", ms, &out.issuedOrder)) {
+    Serial.printf("[schedule] invalid issuedAt: %s\n", cmd["issuedAt"] | "");
+    return false;
+  }
   JsonObjectConst payload = cmd["payload"].as<JsonObjectConst>();
   out.versionId = payload["scheduleVersionId"] | "";
   JsonArrayConst entries = payload["entries"].as<JsonArrayConst>();
-  if (!isUuid(out.versionId) || entries.isNull()) return false;
+  if (!isUuid(out.versionId) || entries.isNull()) {
+    Serial.printf("[schedule] invalid versionId='%s' or null entries\n", out.versionId.c_str());
+    return false;
+  }
   std::set<String> ids;
   for (JsonObjectConst e : entries) {
     Slot s;
@@ -117,13 +123,24 @@ bool parseSchedule(JsonObjectConst cmd, Parsed& out) {
     s.checksum.toLowerCase();
     if (!isUuid(s.entryId) || !isUuid(s.mediaId) || !isUuid(s.campaignId) || !isHex64(s.checksum)
         || !(s.mediaType == "IMAGE" || s.mediaType == "VIDEO" || s.mediaType == "AUDIO")
-        || !validUrl(s.downloadUrl) || ids.count(s.entryId)) return false;
-    if (!parseInstant(e["startAt"] | "", s.startAt) || !parseInstant(e["endAt"] | "", s.endAt) || s.endAt <= s.startAt) return false;
+        || !validUrl(s.downloadUrl) || ids.count(s.entryId)) {
+      Serial.printf("[schedule] invalid entry fields: id=%s media=%s camp=%s type=%s url=%s\n",
+                    s.entryId.c_str(), s.mediaId.c_str(), s.campaignId.c_str(),
+                    s.mediaType.c_str(), s.downloadUrl.c_str());
+      return false;
+    }
+    if (!parseInstant(e["startAt"] | "", s.startAt) || !parseInstant(e["endAt"] | "", s.endAt) || s.endAt <= s.startAt) {
+      Serial.printf("[schedule] invalid time: start=%s end=%s\n", e["startAt"] | "", e["endAt"] | "");
+      return false;
+    }
     ids.insert(s.entryId);
     out.slots.push_back(s);
   }
   std::sort(out.slots.begin(), out.slots.end(), [](const Slot& a, const Slot& b) { return a.startAt < b.startAt; });
-  for (size_t i = 1; i < out.slots.size(); i++) if (out.slots[i].startAt < out.slots[i - 1].endAt) return false;   // chồng giờ
+  for (size_t i = 1; i < out.slots.size(); i++) if (out.slots[i].startAt < out.slots[i - 1].endAt) {
+    Serial.println("[schedule] overlapping slots");
+    return false;
+  }
   return true;
 }
 

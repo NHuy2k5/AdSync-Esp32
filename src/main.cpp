@@ -20,6 +20,7 @@ std::vector<Slot> g_active;
 volatile uint32_t g_generation = 0;
 bool g_manualPending = false;
 Slot g_manualSlot;
+std::vector<Slot> g_demoPlaylist;
 SemaphoreHandle_t g_lock;
 const char* volatile g_status = "Booting";
 char g_playingEvent[40] = {0};
@@ -158,6 +159,8 @@ static void syncTask(void*) {
 
 void setup() {
 #ifdef QEMU_MODE
+  // Tăng bộ đệm RX UART0 để nhận trọn gói HTTP/MQTT/download chunk từ QEMU Network Bridge.
+  Serial.setRxBufferSize(16384);
   Serial.begin(QEMU_SERIAL_BAUD);
   delay(200);
   Serial.println("[boot] AdSync ESP32-S3 QEMU mode");
@@ -181,22 +184,36 @@ void setup() {
   xTaskCreatePinnedToCore(commandTask, "cmd", 16384, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(syncTask, "sync", 12288, nullptr, 1, nullptr, 0);
 #else
-  // Không có secrets.h: chạy chế độ demo offline từ /media/demo.mjpeg nếu có sẵn.
-  if (storage().exists("/media/demo.mjpeg")) {
-    Serial.println("[qemu] Found /media/demo.mjpeg -> starting demo video playback");
+  // Không có secrets.h: chạy chế độ demo offline.
+  // Ưu tiên phát liền mạch danh sách /media/video1.mjpeg -> /media/video2.mjpeg (nếu có),
+  // nếu không sẽ quay về /media/demo.mjpeg.
+  std::vector<Slot> playlist;
+  auto addDemo = [&](const char* path, const char* mediaId) {
+    if (!storage().exists(path)) return;
+    Slot s;
+    s.mediaId = mediaId;
+    s.mediaType = "VIDEO";
+    s.filePath = path;
+    s.isManual = true;
+    s.loop = false;
+    playlist.push_back(s);
+  };
+  addDemo("/media/video1.mjpeg", "00000000-0000-4000-8000-000000000001");
+  addDemo("/media/video2.mjpeg", "00000000-0000-4000-8000-000000000002");
+  if (playlist.empty()) {
+    addDemo("/media/demo.mjpeg", "00000000-0000-4000-8000-000000000001");
+  }
+  if (!playlist.empty()) {
     if (!g_dev.known) {
       g_dev.assigned = true;
       g_dev.assignmentVersion = 0;
     }
-    Slot demo;
-    demo.mediaId = "00000000-0000-4000-8000-000000000001";
-    demo.mediaType = "VIDEO";
-    demo.filePath = "/media/demo.mjpeg";
-    demo.isManual = true;
-    demo.loop = true;
+    Serial.printf("[qemu] Loaded %d demo video(s) for seamless loop playback\n", (int)playlist.size());
+    for (size_t i = 0; i < playlist.size(); i++) {
+      Serial.printf("[qemu]   [%d] %s\n", (int)(i + 1), playlist[i].filePath.c_str());
+    }
     xSemaphoreTake(g_lock, portMAX_DELAY);
-    g_manualSlot = demo;
-    g_manualPending = true;
+    g_demoPlaylist = playlist;
     xSemaphoreGive(g_lock);
   }
   xTaskCreatePinnedToCore(playerTask, "player", 12288, nullptr, 2, nullptr, 1);

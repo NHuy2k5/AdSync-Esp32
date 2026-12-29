@@ -100,7 +100,7 @@ struct MjpegReader {
 
 enum class VideoResult { Completed, Interrupted, Failed };
 
-static VideoResult playMjpeg(const Slot& slot, int skipFrames, std::function<bool()> shouldStop) {
+static VideoResult playMjpeg(const Slot& slot, int skipFrames, std::function<bool()> shouldStop, bool clearFirst = true) {
   MjpegReader reader;
   if (!reader.open(slotPath(slot))) return VideoResult::Failed;
 
@@ -110,7 +110,7 @@ static VideoResult playMjpeg(const Slot& slot, int skipFrames, std::function<boo
   const uint32_t frameIntervalMs = max<uint32_t>(1, 1000 / VIDEO_DEFAULT_FPS);
   int framesShown = 0;
   int skipped = 0;
-  bool firstFrame = true;
+  bool firstFrame = clearFirst;
   VideoResult res = VideoResult::Completed;
 
   Serial.printf("[video] Start MJPEG %s (skip=%d, fps=%d)\n",
@@ -195,6 +195,8 @@ void playerTask(void*) {
   PlayEvent event;
   String failedEntry;                         // mục lịch đã lỗi: không thử lại liên tục trong cùng khung giờ
   const char* idleText = nullptr;
+  size_t demoIdx = 0;
+  bool demoStarted = false;
 
   auto finish = [&](const char* result) {
     outboxFinish(event, nowMs(), result);
@@ -214,6 +216,51 @@ void playerTask(void*) {
   };
 
   for (;;) {
+    // Phát liền mạch danh sách demo offline (video1 -> video2 -> ...) không chèn delay hay xóa màn hình giữa 2 tệp.
+    if (!g_manualPending && g_active.empty() && !g_demoPlaylist.empty() && g_dev.assigned) {
+      Slot nextDemo;
+      size_t curIdx = 0;
+      size_t totalDemo = 0;
+      xSemaphoreTake(g_lock, portMAX_DELAY);
+      totalDemo = g_demoPlaylist.size();
+      if (totalDemo > 0) {
+        curIdx = demoIdx % totalDemo;
+        nextDemo = g_demoPlaylist[curIdx];
+        demoIdx = (curIdx + 1) % totalDemo;
+      }
+      xSemaphoreGive(g_lock);
+
+      if (totalDemo > 0) {
+        int64_t now = timeValid() ? nowMs() : (int64_t)millis();
+        current = nextDemo;
+        event = PlayEvent{uuidV4(), current.mediaId, current.campaignId, current.entryId, g_dev.assignmentVersion, now};
+        strlcpy(g_playingEvent, event.eventId.c_str(), sizeof g_playingEvent);
+        outboxStart(event);
+        playing = true;
+        idleText = nullptr;
+
+        Serial.printf("[playlist] Seamless switch -> [%d/%d] %s\n",
+                      (int)(curIdx + 1), (int)totalDemo, current.filePath.c_str());
+
+        const uint32_t startGen = g_generation;
+        auto shouldStop = [&]() -> bool {
+          if (!g_dev.assigned) return true;
+          if (startGen != g_generation) return true;
+          bool newManual = false;
+          xSemaphoreTake(g_lock, portMAX_DELAY);
+          newManual = g_manualPending;
+          xSemaphoreGive(g_lock);
+          return newManual;
+        };
+        VideoResult vr = playMjpeg(current, 0, shouldStop, !demoStarted);
+        demoStarted = true;
+        if (vr == VideoResult::Completed) finish("COMPLETED");
+        else if (vr == VideoResult::Failed) finish("FAILED");
+        else finish("INTERRUPTED");
+        continue;   // chuyển ngay sang video kế tiếp, không chờ 100ms
+      }
+    }
+
     vTaskDelay(pdMS_TO_TICKS(100));
     if (!g_dev.assigned) {
       if (playing) finish("INTERRUPTED");

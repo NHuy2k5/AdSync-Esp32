@@ -1,21 +1,6 @@
 @startuml AdSync_ESP32_Overall_Flow
 title Luồng hoạt động AdSync ESP32-S3 (Wi-Fi, MQTT, Tải media, Phát video)
 
-skinparam backgroundColor #FFFFFF
-skinparam activity {
-  BackgroundColor #F4F7FB
-  BorderColor #2B5B84
-  FontColor #1A1A1A
-  StartColor #2B5B84
-  EndColor #2B5B84
-  DiamondBackgroundColor #FFF8E1
-  DiamondBorderColor #C99700
-}
-skinparam note {
-  BackgroundColor #EEF5FF
-  BorderColor #6C93C1
-}
-
 start
 :Khởi động ESP32-S3 (`setup`);
 :Khởi tạo màn hình (`displayInit`)

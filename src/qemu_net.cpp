@@ -114,7 +114,10 @@ void handlePacket(uint8_t type, uint8_t* payload, uint32_t len) {
   }
   if (type == MSG_HTTP_RESP) {
     JsonDocument doc;
-    if (!deserializeJson(doc, payload, len)) {
+    DeserializationError err = deserializeJson(doc, payload, len);
+    if (err) {
+      Serial.printf("[qemu_net] HTTP_RESP json error: %s (len=%u)\n", err.c_str(), (unsigned)len);
+    } else {
       uint32_t id = doc["id"] | 0u;
       if (id != 0 && id == s_waitHttpId) {
         s_httpStatus = doc["status"] | 0;
@@ -196,7 +199,7 @@ void rxTask(void*) {
   for (;;) {
     int c = Serial.read();
     if (c < 0) {
-      vTaskDelay(pdMS_TO_TICKS(5));
+      vTaskDelay(pdMS_TO_TICKS(1));
       continue;
     }
     if ((uint8_t)c == kNetMagic[match]) {

@@ -112,6 +112,8 @@ bool storageEnsureSpace(uint64_t requiredBytes, const std::vector<String>& keepN
   // Bước 2: thu thập các tệp media không còn được tham chiếu trong /media.
   std::set<String> keep;
   keep.insert("demo.mjpeg");   // giữ lại video demo QEMU nếu có
+  keep.insert("video1.mjpeg");
+  keep.insert("video2.mjpeg");
   for (const String& name : keepNames) {
     if (!name.isEmpty()) keep.insert(baseNameOf(name));
   }

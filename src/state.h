@@ -25,7 +25,8 @@ extern std::vector<Slot> g_active;        // lịch đang hoạt động (không
 extern volatile uint32_t g_generation;    // tăng mỗi khi thay lịch
 extern bool g_manualPending;              // true khi có lệnh PLAY thủ công mới chờ playerTask nhận
 extern Slot g_manualSlot;                 // media của lệnh PLAY thủ công
-extern SemaphoreHandle_t g_lock;          // bảo vệ g_active và g_manual*
+extern std::vector<Slot> g_demoPlaylist;  // danh sách phát lặp liền mạch cho demo offline (QEMU)
+extern SemaphoreHandle_t g_lock;          // bảo vệ g_active, g_manual* và g_demoPlaylist
 extern const char* volatile g_status;
 extern char g_playingEvent[40];           // eventId đang phát, outbox bỏ qua tệp này
 

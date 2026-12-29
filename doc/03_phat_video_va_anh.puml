@@ -1,18 +1,6 @@
 @startuml Phan3_Phat_Video_Va_Anh
 title Phần 3: Cách ESP32 phát video và ảnh lên màn hình
 
-skinparam backgroundColor #FFFFFF
-skinparam activity {
-  BackgroundColor #FFF7ED
-  BorderColor #C2410C
-  FontColor #1A202C
-  FontSize 13
-  StartColor #C2410C
-  EndColor #C2410C
-  DiamondBackgroundColor #FFFBEB
-  DiamondBorderColor #D97706
-}
-
 start
 repeat
   if (Thiết bị đã được giao cho ai chưa?) then (Chưa)
